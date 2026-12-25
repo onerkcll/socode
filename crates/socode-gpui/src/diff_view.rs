@@ -3147,16 +3147,34 @@ mod tests {
             .unwrap()
             .analyze(&expanded, None)
             .tokens;
-        let painted: usize = tokens
-            .iter()
-            .flatten()
-            .flatten()
-            .map(|span| span.range.len())
-            .sum();
-        let expected: usize = editor
-            .iter()
-            .map(|token| expanded[token.from..token.to].replace('\n', "").len())
-            .sum();
+        let mut painted = Vec::new();
+        let mut start = 0;
+        for (b, block) in file.blocks.iter().enumerate() {
+            for (i, line) in block.lines().iter().enumerate() {
+                if line.kind == LineKind::Hunk {
+                    continue;
+                }
+                for span in &tokens[b][i] {
+                    painted.push((
+                        start + span.range.start,
+                        start + span.range.end,
+                        span.kind.to_string(),
+                    ));
+                }
+                start += expand_tabs(&line.text).len() + 1;
+            }
+        }
+        let mut expected = Vec::new();
+        for token in &editor {
+            let mut from = token.from;
+            for piece in expanded[token.from..token.to].split('\n') {
+                if !piece.is_empty() {
+                    expected.push((from, from + piece.len(), token.kind.to_string()));
+                }
+                from += piece.len() + 1;
+            }
+        }
+        assert!(expected.len() > 4);
         assert_eq!(painted, expected);
     }
     #[test]
