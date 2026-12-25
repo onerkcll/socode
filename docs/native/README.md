@@ -107,7 +107,8 @@ Design notes: [worktrees.md](worktrees.md).
 ## Branches
 
 The branches popup opens from the branch name in the footer or the Changes
-header, and from **Git → Branches…**. A click on a branch checks it out; its
+header, and from **Git → Branches…**. The current branch comes first, then
+the starred, recent, local and remote ones. A click on a branch checks it out; its
 `›` or a right click opens its actions (checkout, new branch, rebase, merge,
 star, rename, delete). With **Settings → General → Clicking a branch** on
 **Show actions**, a click, Enter and → open those actions instead, Checkout

@@ -1,6 +1,6 @@
 //! The Git branches popup, after IntelliJ's: a search field, the Git actions,
-//! then Starred, Recent, Local and Remote branches as folding trees. A
-//! branch's icon stars it, which keeps it in Starred at the top, and its `›`
+//! then the Current branch and the Starred, Recent, Local and Remote ones as
+//! folding trees. A branch's icon stars it, which keeps it in Starred, and its `›`
 //! (or a right click) opens its own actions: checkout, branch from it, merge,
 //! rebase, star, rename, delete. A click on a branch checks it out, or, with
 //! the "Clicking a branch" preference on "actions", opens those actions too
@@ -245,7 +245,7 @@ impl BranchPopup {
             cwd,
             info: None,
             search,
-            expanded: ["sec:starred", "sec:recent", "sec:local"]
+            expanded: ["sec:current", "sec:starred", "sec:recent", "sec:local"]
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
@@ -317,6 +317,27 @@ impl BranchPopup {
             rows.push(Row::Rule);
         }
         if query.is_empty() {
+            // None on a detached HEAD or before the first commit.
+            let current = info.current.as_ref().and_then(|name| {
+                info.branches
+                    .iter()
+                    .position(|b| b.remote.is_none() && &b.name == name)
+            });
+            if let Some(ix) = current {
+                let open = self.expanded.contains("sec:current");
+                rows.push(Row::Section {
+                    key: "sec:current",
+                    title: "Current",
+                    open,
+                });
+                if open {
+                    rows.push(Row::Branch {
+                        ix,
+                        depth: 0,
+                        label: info.branches[ix].name.clone(),
+                    });
+                }
+            }
             let starred = starred_order(&info.branches);
             if !starred.is_empty() {
                 let open = self.expanded.contains("sec:starred");
@@ -558,7 +579,7 @@ impl BranchPopup {
                 .and_then(|b| b.get(*ix))
                 .is_some_and(|b| b.name == place.name && b.remote == place.remote)
         };
-        // A starred or recent branch has several rows: the one it was on.
+        // A current, starred or recent branch has several rows: the one it was on.
         let rows = self.rows.iter().enumerate().filter(|(_, row)| same(row));
         if let Some((at, _)) = rows.min_by_key(|(at, _)| at.abs_diff(place.row)) {
             self.active = at;
@@ -1635,6 +1656,8 @@ mod tests {
         assert_eq!(
             shape(cx),
             [
+                "[Current]",
+                "main",
                 "[Starred]",
                 "main",
                 "[Recent]",
@@ -1651,6 +1674,8 @@ mod tests {
         assert_eq!(
             shape(cx),
             [
+                "[Current]",
+                "main",
                 "[Starred]",
                 "main",
                 "topic",
@@ -1665,6 +1690,48 @@ mod tests {
             .read_with(cx, |popup, _| assert_eq!(popup.error, None))
             .unwrap();
         assert_eq!(git(&["config", "branch.topic.socode-starred"]), "true");
+    }
+
+    #[gpui::test]
+    fn the_current_branch_leads_the_list_and_folds(cx: &mut gpui::TestAppContext) {
+        let (_root, window) = popup_on_two_branches(Default::default(), cx);
+        let top = |cx: &mut gpui::TestAppContext| -> Vec<String> {
+            window
+                .read_with(cx, |popup, _| {
+                    popup
+                        .rows
+                        .iter()
+                        .filter_map(|r| match r {
+                            Row::Section { title, .. } => Some(format!("[{title}]")),
+                            Row::Branch { label, .. } => Some(label.clone()),
+                            _ => None,
+                        })
+                        .take(2)
+                        .collect()
+                })
+                .unwrap()
+        };
+        let set = |current: Option<&str>, cx: &mut gpui::TestAppContext| {
+            window
+                .update(cx, |popup, _, cx| {
+                    popup.info.as_mut().unwrap().current = current.map(str::to_owned);
+                    popup.rebuild(cx);
+                })
+                .unwrap()
+        };
+        // A branch in a folder shows its whole name.
+        set(Some("feat/x"), cx);
+        assert_eq!(top(cx), ["[Current]", "feat/x"]);
+        window
+            .update(cx, |popup, _, cx| popup.toggle("sec:current", cx))
+            .unwrap();
+        assert_eq!(top(cx)[0], "[Current]");
+        assert_ne!(top(cx)[1], "feat/x");
+        // Detached, or on a branch without a commit: nothing to show.
+        for current in [None, Some("unborn")] {
+            set(current, cx);
+            assert_ne!(top(cx)[0], "[Current]");
+        }
     }
 
     /// A repository on `main` with the branches `topic` and `feat/x`, each
@@ -2296,7 +2363,8 @@ mod tests {
                     .collect()
             })
             .unwrap();
-        assert_eq!(branch_rows.len(), 4);
+        // The four local branches, and the current one again under Current.
+        assert_eq!(branch_rows.len(), 5);
 
         let bounds = |visual: &mut VisualTestContext, selector: String| {
             visual
