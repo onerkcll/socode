@@ -107,6 +107,13 @@ is refused while any result tab holds some.
 - **Foreign keys.** `Cmd`-click (or **Go to referenced row** in the cell menu,
   or `F4`) opens the row a foreign key cell refers to as another result tab of
   the console; such a tab can be closed, and edited like any other.
+- **Go to row in table…** in the cell menu does the same without a foreign
+  key, for any cell that is not NULL and any result, also on read-only
+  sources. It lists the tables and views (type to filter; the arrows, `Enter`
+  and `Esc` work) and opens the row whose primary key holds the cell's value.
+  When the table has no primary key or one of several columns, it asks for
+  the column to match. An error, such as text looked for in a number column,
+  is shown as a notice and leaves an open transaction as it was.
 - **Copy row as** in the cell menu puts every row the selection touches on
   the clipboard as **SQL INSERT**, **SQL UPDATE**, **JSON**, **CSV**, **TSV**
   or **Markdown**, with staged values as the grid shows them. The statements
