@@ -8,9 +8,9 @@
 //! the data, the search or a fold changes, so hundreds of branches stay light.
 use crate::{input, popover, theme::*};
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, MouseButton,
-    Pixels, Point, Role, ScrollStrategy, SharedString, Subscription, UniformListScrollHandle,
-    Window, div, prelude::*, px, rgb, uniform_list,
+    AnyElement, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    MouseButton, Pixels, Point, Role, ScrollStrategy, SharedString, Subscription,
+    UniformListScrollHandle, Window, div, prelude::*, px, rgb, uniform_list,
 };
 use socode_core::{
     git::{self, Branch, BranchInfo, BranchRow},
@@ -27,6 +27,8 @@ pub(crate) enum PopupEvent {
     Close,
     /// A branch was created, switched, updated, renamed or deleted.
     Changed(String),
+    /// A branch's name went to the clipboard; nothing in the repository changed.
+    Copied(String),
     Merge(String),
     Rebase(String),
     Update,
@@ -674,6 +676,10 @@ impl BranchPopup {
                 );
             }
             "push" => cx.emit(PopupEvent::Push),
+            "copy-name" => {
+                cx.write_to_clipboard(ClipboardItem::new_string(full.clone()));
+                cx.emit(PopupEvent::Copied(format!("Copied ‘{full}’")));
+            }
             "star" => {
                 let at = self.info.as_ref().and_then(|info| {
                     info.branches
@@ -1193,6 +1199,7 @@ fn branch_actions_for(target: &Target, current: Option<&str>) -> Vec<(&'static s
     } else if target.remote.is_none() && target.has_upstream {
         out.push(("update-branch", "Update".to_owned(), true));
     }
+    out.push(("copy-name", "Copy Branch Name".to_owned(), true));
     let star = if target.starred { "Unstar" } else { "Star" };
     out.push(("star", star.to_owned(), true));
     if target.remote.is_none() {
@@ -1458,6 +1465,7 @@ mod tests {
                 "rebase",
                 "merge",
                 "update-branch",
+                "copy-name",
                 "star",
                 "rename",
                 "delete"
@@ -1476,7 +1484,14 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "checkout", "branch", "update", "push", "star", "rename", "delete"
+                "checkout",
+                "branch",
+                "update",
+                "push",
+                "copy-name",
+                "star",
+                "rename",
+                "delete"
             ]
         );
         assert_eq!(
@@ -1509,6 +1524,7 @@ mod tests {
                 "checkout",
                 "branch",
                 "update-branch",
+                "copy-name",
                 "star",
                 "rename",
                 "delete"
@@ -1872,6 +1888,37 @@ mod tests {
     }
 
     #[gpui::test]
+    fn copying_a_branch_name_puts_its_full_name_on_the_clipboard(cx: &mut gpui::TestAppContext) {
+        let (_root, window) = popup_on_two_branches(Default::default(), cx);
+        press(window, "t o p", cx);
+        let local = row_of(window, "topic", cx);
+        let said = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let heard = said.clone();
+        window
+            .update(cx, |_, _, cx| {
+                cx.subscribe_self(move |_, event: &PopupEvent, _| {
+                    if let PopupEvent::Copied(what) = event {
+                        heard.borrow_mut().push(what.clone());
+                    }
+                })
+                .detach()
+            })
+            .unwrap();
+        for (at, name) in [(local, "topic"), (local + 1, "origin/topic")] {
+            window
+                .update(cx, |popup, _, cx| {
+                    popup.open_branch(branch_at(popup, at), cx);
+                    popup.run_branch_action("copy-name", cx);
+                })
+                .unwrap();
+            let copied = cx.read_from_clipboard().and_then(|item| item.text());
+            assert_eq!(copied.as_deref(), Some(name));
+        }
+        cx.run_until_parked();
+        assert_eq!(*said.borrow(), ["Copied ‘topic’", "Copied ‘origin/topic’"]);
+    }
+
+    #[gpui::test]
     fn going_back_from_a_branch_keeps_the_search_and_the_row(cx: &mut gpui::TestAppContext) {
         // Escape from the chevron's actions is the same in both settings.
         for prefs in [Default::default(), actions_on_click()] {
@@ -2142,13 +2189,21 @@ mod tests {
         window
             .update(cx, |popup, _, cx| popup.activate_row(local, false, cx))
             .unwrap();
-        // The current branch shows its actions, where Checkout is off.
+        // The current branch shows its actions, where Checkout is off. The
+        // pointer rests on whichever action took the row's place, so the
+        // active action is not the one to look at.
         let main = row_of(window, "main", cx);
         click_row(window, main, gpui::Modifiers::none(), cx);
-        assert_eq!(
-            open_actions(window, cx),
-            Some(("main".to_owned(), "checkout", false))
-        );
+        let checkout = window
+            .read_with(cx, |popup, _| match &popup.mode {
+                Mode::Branch(target) => {
+                    let (id, _, enabled) = popup.branch_actions(target)[0].clone();
+                    Some((target.full(), id, enabled))
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(checkout, Some(("main".to_owned(), "checkout", false)));
         assert_eq!(head(&root), "main");
     }
 
