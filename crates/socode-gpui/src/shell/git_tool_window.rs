@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     code_shell::{context::Checkout, dock::DockTab},
-    git_tool_window::GitToolWindow,
+    git_tool_window::{GitToolWindow, OpenCommitFile},
 };
 
 /// The tool window's name among its dock's tabs.
@@ -48,12 +48,32 @@ impl Shell {
             Some(view) => view.clone(),
             None => {
                 let git = self.git.clone();
-                let view = cx.new(|cx| GitToolWindow::new(git, cx));
+                let view = cx.new(|cx| GitToolWindow::new(git, window, cx));
+                // A file picked in the Log opens its commit's diff at it.
+                self.observations.push(cx.subscribe_in(
+                    &view,
+                    window,
+                    |this, _, event: &OpenCommitFile, window, cx| {
+                        this.open_review_tab(
+                            crate::review::ReviewTab::Commit {
+                                cwd: event.cwd.clone(),
+                                sha: event.sha.clone(),
+                                short_sha: event.short_sha.clone(),
+                                subject: event.subject.clone(),
+                                path: Some(event.path.clone()),
+                            },
+                            OpenIn::PREVIEW,
+                            window,
+                            cx,
+                        );
+                    },
+                ));
                 self.git_tool_window = Some(view.clone());
                 view
             }
         };
-        let placed = view.downgrade();
+        view.update(cx, |view, cx| view.set_open(true, cx));
+        let (placed, closed) = (view.downgrade(), view.downgrade());
         let tab = DockTab {
             id: GIT_TOOL_TAB.into(),
             title: "Git".into(),
@@ -65,7 +85,9 @@ impl Shell {
                 folder: project.clone(),
                 project,
             },
-            on_close: None,
+            on_close: Some(Box::new(move |cx| {
+                let _ = closed.update(cx, |view, cx| view.set_open(false, cx));
+            })),
             on_placement: Some(std::rc::Rc::new(move |placement, cx| {
                 let _ = placed.update(cx, |view, cx| view.place(placement, cx));
             })),

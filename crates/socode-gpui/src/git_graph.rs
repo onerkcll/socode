@@ -135,7 +135,9 @@ fn label_color(refs: &[(String, String)], map: &HashMap<String, Option<u32>>) ->
         .find_map(|(name, kind)| map.get(&ref_id(name, kind)).copied().flatten())
 }
 
-/// Assign swimlanes for `git log --topo-order` (newest first).
+/// Assign swimlanes for `git log --topo-order` (newest first) in one pass:
+/// what laying the same commits out in pages is held to.
+#[cfg(test)]
 pub(crate) fn layout(commits: &[GraphCommit]) -> Vec<Row> {
     Layout::default().extend(commits)
 }

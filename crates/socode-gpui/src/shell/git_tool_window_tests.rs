@@ -199,3 +199,51 @@ fn without_a_project_there_is_no_git_button(cx: &mut TestAppContext) {
         })
         .unwrap();
 }
+
+#[gpui::test]
+fn a_file_picked_in_the_log_opens_its_commits_diff_at_that_file(cx: &mut TestAppContext) {
+    let (window, mut visual) = shell(cx);
+    let visual = &mut visual;
+    click(visual, "footer-git");
+    let commit_tabs = |visual: &mut VisualTestContext| {
+        window
+            .update(visual, |shell, _, cx| {
+                (shell.reviews.values())
+                    .flat_map(|review| review.read(cx).state.tabs.clone())
+                    .filter(|tab| matches!(tab, crate::review::ReviewTab::Commit { .. }))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap()
+    };
+    assert_eq!(commit_tabs(visual), []);
+
+    let pick = |visual: &mut VisualTestContext, path: &str| {
+        let picked = crate::git_tool_window::OpenCommitFile {
+            cwd: PROJECT.into(),
+            sha: "abcdef1234".into(),
+            short_sha: "abcdef1".into(),
+            subject: "Fix".into(),
+            path: path.into(),
+        };
+        window
+            .update(visual, |shell, _, cx| {
+                let view = shell.git_tool_window.clone().unwrap();
+                view.update(cx, |_, cx| cx.emit(picked));
+            })
+            .unwrap();
+        visual.run_until_parked();
+    };
+    let tab = |path: &str| crate::review::ReviewTab::Commit {
+        cwd: PROJECT.into(),
+        sha: "abcdef1234".into(),
+        short_sha: "abcdef1".into(),
+        subject: "Fix".into(),
+        path: Some(path.into()),
+    };
+    pick(visual, "src/a.rs");
+    assert_eq!(commit_tabs(visual), [tab("src/a.rs")]);
+
+    // Another file of the same commit: the same tab, moved to that file.
+    pick(visual, "src/b.rs");
+    assert_eq!(commit_tabs(visual), [tab("src/b.rs")]);
+}

@@ -1,29 +1,62 @@
 //! The Git tool window: a tab of the project's dock, opened from the
 //! footer's Git button, that shows the repository's log.
+mod branch_tree;
+mod commit_pane;
+mod log;
+#[cfg(test)]
+mod tests;
+
 use crate::{code_shell::dock::DockPlacement, git_status::ProjectGit, theme::*};
-use gpui::{App, Context, Entity, FocusHandle, Focusable, Role, Window, div, prelude::*, px};
+use gpui::{
+    App, Context, Entity, FocusHandle, Focusable, Role, Subscription, Window, div, prelude::*, px,
+};
+use log::Log;
+
+/// A file of a commit was picked in the Log: its diff is to be shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OpenCommitFile {
+    pub(crate) cwd: String,
+    pub(crate) sha: String,
+    pub(crate) short_sha: String,
+    pub(crate) subject: String,
+    /// Relative to the repository's folder.
+    pub(crate) path: String,
+}
 
 pub(crate) struct GitToolWindow {
     git: Entity<ProjectGit>,
-    /// The dock is tall and narrow: the columns are stacked.
-    narrow: bool,
+    /// The window's one view; a strip of tabs would choose among several.
+    log: Entity<Log>,
     focus: FocusHandle,
+    _subscriptions: Vec<Subscription>,
 }
+impl gpui::EventEmitter<OpenCommitFile> for GitToolWindow {}
 
 impl GitToolWindow {
-    pub(crate) fn new(git: Entity<ProjectGit>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        git: Entity<ProjectGit>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let log = cx.new(|cx| Log::new(git.clone(), window, cx));
+        let subscriptions = vec![cx.subscribe(&log, |_, _, event: &OpenCommitFile, cx| {
+            cx.emit(event.clone())
+        })];
         Self {
             git,
-            narrow: false,
+            log,
             focus: cx.focus_handle(),
+            _subscriptions: subscriptions,
         }
     }
     /// The dock moved or changed size.
     pub(crate) fn place(&mut self, placement: DockPlacement, cx: &mut Context<Self>) {
-        if self.narrow != placement.narrow() {
-            self.narrow = placement.narrow();
-            cx.notify();
-        }
+        let narrow = placement.narrow();
+        self.log.update(cx, |log, cx| log.set_narrow(narrow, cx));
+    }
+    /// The window's tab was added to the dock, or is gone from it.
+    pub(crate) fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.log.update(cx, |log, cx| log.set_open(open, cx));
     }
 }
 
@@ -47,16 +80,16 @@ impl Render for GitToolWindow {
             .min_w_0()
             .min_h_0()
             .flex()
-            .when(self.narrow, |d| d.flex_col())
-            .when(!available, |d| {
-                d.child(
+            .map(|d| match available {
+                true => d.child(self.log.clone()),
+                false => d.child(
                     div()
                         .px_3()
                         .py_2()
                         .text_size(px(12.))
                         .text_color(content(0.45))
                         .child("No project folder"),
-                )
+                ),
             })
     }
 }
